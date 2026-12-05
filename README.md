@@ -14,3 +14,8 @@ menu ⋮ → **Add to Home screen / Install app**. Chrome installs it as a real 
 Needs Node 20, JDK 17, Android SDK: `npm install && npx cap add android && npx cap sync android`
 then add the two permissions from `.github/workflows/apk.yml` to AndroidManifest.xml and run
 `cd android && ./gradlew assembleDebug`.
+{
+  "version": "1.2.0",
+  "releaseChannel": "github-releases",
+  "notes": "Arabic language toggle, previous maintenance records, and update checker."
+}
