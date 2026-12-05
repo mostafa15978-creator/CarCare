@@ -1,4 +1,5 @@
 name: Build Android APK
+
 on:
   push:
     branches: [main, master]
@@ -13,19 +14,55 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with:
           node-version: 20
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
-      - run: npm install
-      - name: Prepare Capacitor web assets
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Find web app files and prepare Capacitor assets
+        shell: bash
         run: |
+          set -euo pipefail
+          APP_DIR="."
+          if [[ ! -f "$APP_DIR/index.html" ]]; then
+            for candidate in car-maintenance-tracker-updated app www; do
+              if [[ -f "$candidate/index.html" ]]; then
+                APP_DIR="$candidate"
+                break
+              fi
+            done
+          fi
+          if [[ ! -f "$APP_DIR/index.html" ]]; then
+            echo "ERROR: index.html was not found in the repository root or expected app folders."
+            echo "Repository files (first 3 levels):"
+            find . -maxdepth 3 -type f -not -path './.git/*' | sort | head -200
+            exit 1
+          fi
+          for file in manifest.webmanifest icon-192.png icon-512.png; do
+            if [[ ! -f "$APP_DIR/$file" ]]; then
+              echo "ERROR: Missing $file in $APP_DIR"
+              exit 1
+            fi
+          done
           mkdir -p www
-          cp index.html manifest.webmanifest icon-192.png icon-512.png www/
-      - run: npx cap add android && npx cap sync android
+          cp "$APP_DIR/index.html" "$APP_DIR/manifest.webmanifest" \
+             "$APP_DIR/icon-192.png" "$APP_DIR/icon-512.png" www/
+          if [[ -f "$APP_DIR/sw.js" ]]; then cp "$APP_DIR/sw.js" www/; fi
+          echo "Prepared Capacitor web assets from: $APP_DIR"
+
+      - name: Add Android platform and sync
+        run: |
+          npx cap add android
+          npx cap sync android
+
       - name: Set Android version for upgrades
         env:
           BUILD_NUMBER: ${{ github.run_number }}
@@ -47,9 +84,11 @@ jobs:
           gradle.write_text(text)
           print('Building Android version', version, 'code', os.environ['BUILD_NUMBER'])
           PYCODE
+
       - name: Add notification permissions
         run: |
           sed -i 's#<application#<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>\n    <application#' android/app/src/main/AndroidManifest.xml
+
       - name: Configure stable release signing
         if: startsWith(github.ref, 'refs/tags/v')
         env:
@@ -58,6 +97,7 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          set -euo pipefail
           test -n "$ANDROID_KEYSTORE_BASE64" || (echo "Missing Android signing secrets" && exit 1)
           echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/release-key.jks
           python3 - <<'PYCODE'
@@ -77,9 +117,9 @@ jobs:
           start = s.index('buildTypes {')
           before, after = s[:start], s[start:]
           after = after.replace('release {', 'release {\n            signingConfig signingConfigs.release', 1)
-          s = before + after
-          p.write_text(s)
+          p.write_text(before + after)
           PYCODE
+
       - name: Build APK
         run: |
           cd android
@@ -89,11 +129,13 @@ jobs:
           else
             ./gradlew assembleDebug
           fi
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: car-maintenance-apk
           path: android/app/build/outputs/apk/**/*.apk
+
       - name: Publish signed APK to GitHub Release (tag builds only)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
